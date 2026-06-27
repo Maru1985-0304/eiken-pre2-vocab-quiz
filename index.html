@@ -69,6 +69,8 @@
   .qline{display:flex; align-items:center; justify-content:center; gap:12px; margin:12px 0 4px; flex-wrap:wrap;}
   .qword{font-size:2.1rem; font-weight:800; word-break:break-word;}
   .qword.ja{font-size:1.7rem;}
+  .ipa{min-height:1.2em; color:#7dd3fc; font-size:1.05rem; letter-spacing:.02em; margin-top:2px;}
+  .ipa:empty{min-height:0;}
   .spk{flex:0 0 auto; width:44px; height:44px; border-radius:50%; border:1px solid var(--line);
        background:var(--card2); color:var(--accent); font-size:1.3rem; cursor:pointer; transition:.12s;
        display:inline-flex; align-items:center; justify-content:center;}
@@ -151,7 +153,14 @@
     </div>
 
     <div class="card">
+      <p class="label">発音設定</p>
+      <div class="seg" id="accentSeg" style="margin-bottom:12px;">
+        <button data-acc="us" class="on">🇺🇸 アメリカ英語</button>
+        <button data-acc="uk">🇬🇧 イギリス英語</button>
+      </div>
       <label class="toggle"><input type="checkbox" id="autoSpeak"> 英単語を自動で読み上げる 🔊</label>
+      <p style="color:var(--muted); font-size:.78rem; margin:12px 0 0; line-height:1.5;">
+        ※ 🔊では<b>ネイティブの録音音声（実際の発音）</b>を優先再生し、無い語・オフライン時は端末の音声合成で読み上げます。録音音声と発音記号の表示にはインターネット接続が必要です。</p>
     </div>
 
     <button class="startBtn" id="startBtn">テスト開始</button>
@@ -174,8 +183,9 @@
       <div class="qtag" id="qTag">次の語の意味は？</div>
       <div class="qline">
         <span class="qword" id="qWord">—</span>
-        <button class="spk hidden" id="qSpk" title="読み上げ">🔊</button>
+        <button class="spk hidden" id="qSpk" title="発音を聞く">🔊</button>
       </div>
+      <div class="ipa" id="qIpa"></div>
     </div>
     <div class="choices" id="choices"></div>
     <div class="feedback" id="feedback"></div>
@@ -229,12 +239,14 @@
   const LS_HIST  = "eiken_p2_history_v1";
   const LS_PREF  = "eiken_p2_pref_v1";
   const LS_SEL   = "eiken_p2_selection_v1";
+  const LS_PRON  = "eiken_p2_pron_v1";
 
   function load(key, def){ try{ const v=JSON.parse(localStorage.getItem(key)); return v==null?def:v; }catch(e){ return def; } }
   function save(key, val){ try{ localStorage.setItem(key, JSON.stringify(val)); }catch(e){} }
   let wordStats = load(LS_STATS, {});
   let history   = load(LS_HIST, []);
-  let pref      = load(LS_PREF, {autoSpeak:false});
+  let pref      = load(LS_PREF, {autoSpeak:false, accent:"us"});
+  if(!pref.accent) pref.accent = "us";
 
   // ---- 単語に通し番号を付与 ----
   WORDS.forEach((w,i)=>{ w._no = i+1; });               // 1..1100
@@ -261,15 +273,56 @@
   // ---- 状態 ----
   const state = { dir:"en2ja", pool:[], questions:[], idx:0, correct:0, wrong:[], answered:false, mode:"通常", lastConfig:null };
 
-  // ---- 音声合成 ----
+  // ---- 発音（ネイティブ録音優先 ＋ 発音記号 ＋ 音声合成フォールバック）----
   const synth = window.speechSynthesis;
-  let enVoice = null;
-  function pickVoice(){ if(!synth) return; const vs=synth.getVoices();
-    enVoice = vs.find(v=>/en[-_]US/i.test(v.lang)) || vs.find(v=>/^en/i.test(v.lang)) || null; }
-  if(synth){ pickVoice(); synth.onvoiceschanged = pickVoice; }
+  let voices = [];
+  function loadVoices(){ if(synth) voices = synth.getVoices(); }
+  if(synth){ loadVoices(); synth.onvoiceschanged = loadVoices; }
+  function pickVoice(lang){
+    const want = lang==="en-GB" ? /en[-_]GB/i : /en[-_]US/i;
+    return voices.find(v=>want.test(v.lang) && /natural|online|google|premium|enhanced/i.test(v.name))
+        || voices.find(v=>want.test(v.lang))
+        || voices.find(v=>/^en/i.test(v.lang)) || null;
+  }
   function speak(text){ if(!synth) return; try{ synth.cancel();
-    const u=new SpeechSynthesisUtterance(text); u.lang="en-US"; u.rate=0.9; if(enVoice)u.voice=enVoice; synth.speak(u);
+    const u=new SpeechSynthesisUtterance(text);
+    u.lang = pref.accent==="uk" ? "en-GB" : "en-US"; u.rate=0.9;
+    const v=pickVoice(u.lang); if(v) u.voice=v; synth.speak(u);
   }catch(e){} }
+  let curAudio=null;
+  function playUrl(url){ try{ if(curAudio) curAudio.pause(); if(synth) synth.cancel();
+    curAudio=new Audio(url); curAudio.play().catch(()=>{}); }catch(e){} }
+
+  let pronCache = load(LS_PRON, {});
+  async function getPron(word){
+    if(pronCache[word]) return pronCache[word];
+    const data={ipa:"", us:"", uk:"", any:""};
+    try{
+      const res=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(word));
+      if(res.ok){
+        const arr=await res.json(); const phon=[];
+        arr.forEach(e=>{ if(e.phonetic && !data.ipa) data.ipa=e.phonetic; (e.phonetics||[]).forEach(p=>phon.push(p)); });
+        phon.forEach(p=>{
+          if(p.text && !data.ipa) data.ipa=p.text;
+          if(p.audio){ const u=p.audio.toLowerCase();
+            if(u.includes("-us.") && !data.us) data.us=p.audio;
+            if(u.includes("-uk.") && !data.uk) data.uk=p.audio;
+            if(!data.any) data.any=p.audio; }
+        });
+      }
+    }catch(e){}
+    pronCache[word]=data; save(LS_PRON, pronCache); return data;
+  }
+  function pickAudio(d){ if(!d) return ""; return (pref.accent==="uk" ? (d.uk||d.us) : (d.us||d.uk)) || d.any || ""; }
+  async function pronounce(word){
+    const d = pronCache[word] || await getPron(word);
+    const url = pickAudio(d);
+    if(url) playUrl(url); else speak(word);
+  }
+  function showIpa(el, word){
+    el.textContent=""; el.dataset.for=word;
+    getPron(word).then(d=>{ if(el.dataset.for===word) el.textContent = d.ipa||""; });
+  }
 
   // ---- 区切りチップ描画 ----
   function renderChunks(){
@@ -310,6 +363,8 @@
   function setSeg(id,el){ $(id).querySelectorAll("button").forEach(b=>b.classList.remove("on")); el.classList.add("on"); }
   $("autoSpeak").checked = !!pref.autoSpeak;
   $("autoSpeak").onchange = e=>{ pref.autoSpeak=e.target.checked; save(LS_PREF,pref); };
+  $("accentSeg").querySelectorAll("button").forEach(b=> b.classList.toggle("on", b.dataset.acc===pref.accent));
+  $("accentSeg").onclick = e=>{ if(e.target.dataset.acc){ setSeg("accentSeg", e.target); pref.accent=e.target.dataset.acc; save(LS_PREF,pref); } };
 
   const shuffle = a => { for(let i=a.length-1;i>0;i--){const j=Math.random()*(i+1)|0; [a[i],a[j]]=[a[j],a[i]];} return a; };
 
@@ -373,9 +428,15 @@
     $("qTag").textContent = en2ja ? "次の語の意味は？" : "次の意味の英単語は？";
     const qw=$("qWord"); qw.textContent = en2ja ? w[0] : w[1]; qw.className="qword"+(en2ja?"":" ja");
 
-    const spk=$("qSpk");
-    if(en2ja){ spk.classList.remove("hidden"); spk.onclick=()=>speak(w[0]); } else spk.classList.add("hidden");
-    if(en2ja && pref.autoSpeak) speak(w[0]);
+    const spk=$("qSpk"), qIpa=$("qIpa");
+    if(en2ja){
+      spk.classList.remove("hidden"); spk.onclick=()=>pronounce(w[0]);
+      showIpa(qIpa, w[0]);                       // 発音記号を表示
+      if(pref.autoSpeak) pronounce(w[0]);
+    } else {
+      spk.classList.add("hidden");
+      qIpa.textContent=""; qIpa.dataset.for="";    // 意味→英語は解答後に表示
+    }
 
     const answerText = en2ja ? w[1] : w[0];
     const opts = buildOptions(answerText, w, en2ja);
@@ -406,9 +467,10 @@
       fb.innerHTML=`<span>不正解　正解: <b>${escapeHtml(answer)}</b>　（${escapeHtml(w[0])} = ${escapeHtml(w[1])}）</span>`;
       fb.className="feedback ng"; state.wrong.push({word:w, qDir:q.qDir, chosen});
     }
-    const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.title="英単語を読み上げ";
-    sp.onclick=()=>speak(w[0]); fb.appendChild(sp);
-    if(pref.autoSpeak) speak(w[0]);
+    const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.title="発音を聞く";
+    sp.onclick=()=>pronounce(w[0]); fb.appendChild(sp);
+    showIpa($("qIpa"), w[0]);                     // 解答後に発音記号を表示（意味→英語でも）
+    if(pref.autoSpeak) pronounce(w[0]);
     $("scoreText").textContent=`正解 ${state.correct}`;
     const nb=$("nextBtn"); nb.classList.remove("hidden");
     nb.textContent = (state.idx===state.questions.length-1) ? "結果を見る ▶" : "次へ ▶"; nb.focus();
@@ -421,7 +483,7 @@
     if(!$("quiz").classList.contains("hidden")){
       if(["1","2","3","4"].includes(e.key) && !state.answered){ const b=$("choices").children[+e.key-1]; if(b) b.click(); }
       else if((e.key==="Enter"||e.key===" ") && state.answered){ e.preventDefault(); next(); }
-      else if(e.key.toLowerCase()==="s"){ const q=state.questions[state.idx]; if(q) speak(q.word[0]); }
+      else if(e.key.toLowerCase()==="s"){ const q=state.questions[state.idx]; if(q) pronounce(q.word[0]); }
     }
   });
 
@@ -441,7 +503,7 @@
       state.wrong.forEach(x=>{ const d=document.createElement("div"); d.className="reviewItem";
         d.innerHTML=`<span class="en">${escapeHtml(x.word[0])}</span><span class="ar">＝</span><span class="ja">${escapeHtml(x.word[1])}</span>`;
         const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.style.marginLeft="auto";
-        sp.onclick=()=>speak(x.word[0]); d.appendChild(sp); list.appendChild(d); });
+        sp.onclick=()=>pronounce(x.word[0]); d.appendChild(sp); list.appendChild(d); });
     }
     $("retryWrong").style.display = state.wrong.length? "" : "none";
     show("result");
@@ -481,7 +543,7 @@
         <span class="ja" style="color:#cbd5e1">${escapeHtml(w[1])}</span>
         <span class="pill amber" style="margin-left:auto">×${s.w}・○${s.c}</span>`;
       const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.style.marginLeft="8px";
-      sp.onclick=()=>speak(w[0]); d.appendChild(sp); wl.appendChild(d); }); }
+      sp.onclick=()=>pronounce(w[0]); d.appendChild(sp); wl.appendChild(d); }); }
   }
   $("clearHist").onclick=()=>{ if(confirm("テスト履歴をすべて消去しますか？")){ history=[]; save(LS_HIST,history); renderStats(); refreshSetup(); } };
   $("clearWeak").onclick=()=>{ if(confirm("苦手単語の記録をリセットしますか？")){ wordStats={}; save(LS_STATS,wordStats); renderStats(); refreshSetup(); } };
