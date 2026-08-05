@@ -160,7 +160,7 @@
       </div>
       <label class="toggle"><input type="checkbox" id="autoSpeak"> 英単語を自動で読み上げる 🔊</label>
       <p style="color:var(--muted); font-size:.78rem; margin:12px 0 0; line-height:1.5;">
-        ※ 🔊では<b>ネイティブの録音音声（実際の発音）</b>を優先再生し、無い語・オフライン時は端末の音声合成で読み上げます。録音音声と発音記号の表示にはインターネット接続が必要です。</p>
+        ※ 🔊では<b>アプリに収録済みの音声</b>を再生するため、オフラインでも利用できます。音声ファイルを再生できない場合は端末の音声合成へ切り替わります。発音記号の初回取得だけはインターネット接続が必要です。</p>
     </div>
 
     <button class="startBtn" id="startBtn">テスト開始</button>
@@ -230,6 +230,7 @@
 </div>
 
 <script src="words.js"></script>
+<script src="audio-manifest.js"></script>
 <script src="pronunciation.js"></script>
 <script>
 (function(){
@@ -274,7 +275,7 @@
   // ---- 状態 ----
   const state = { dir:"en2ja", pool:[], questions:[], idx:0, correct:0, wrong:[], answered:false, mode:"通常", lastConfig:null };
 
-  // ---- 発音（ネイティブ録音優先 ＋ 発音記号 ＋ 音声合成フォールバック）----
+  // ---- 発音（同梱音声 ＋ 発音記号 ＋ 音声合成フォールバック）----
   const synth = window.speechSynthesis;
   let voices = [];
   function loadVoices(){ if(synth) voices = synth.getVoices(); }
@@ -328,9 +329,8 @@
     pronPending.set(word, request);
     return request;
   }
-  async function pronounce(word){
-    const d = await getPron(word);
-    const url = PronunciationUtils.pickAudio(d, pref.accent);
+  function pronounce(word){
+    const url = PronunciationUtils.pickBundledAudio(AUDIO_MANIFEST, word, pref.accent);
     if(url) playUrl(url, word); else speak(word);
   }
   function showIpa(el, word){

@@ -27,6 +27,21 @@ test("US and UK recordings and IPA are extracted from Dictionary API data", ()=>
   assert.equal(PronunciationUtils.pickAudio(data, "uk"), data.uk);
 });
 
+test("bundled US and UK audio is selected without a network request", ()=>{
+  const manifest = {
+    word:{us:"audio/us/0001.wav", uk:"audio/uk/0001.wav"}
+  };
+  assert.equal(
+    PronunciationUtils.pickBundledAudio(manifest, "word", "us"),
+    "audio/us/0001.wav"
+  );
+  assert.equal(
+    PronunciationUtils.pickBundledAudio(manifest, "word", "uk"),
+    "audio/uk/0001.wav"
+  );
+  assert.equal(PronunciationUtils.pickBundledAudio(manifest, "missing", "us"), "");
+});
+
 test("a rejected Audio.play falls back to speech synthesis once", async()=>{
   class RejectingAudio{
     addEventListener(){}

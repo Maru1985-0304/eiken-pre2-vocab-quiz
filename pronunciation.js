@@ -39,6 +39,14 @@
     return normalizeAudioUrl(selected || data.any || "");
   }
 
+  function pickBundledAudio(manifest, word, accent){
+    if(!manifest || !word) return "";
+    const entry = manifest[word];
+    if(!entry) return "";
+    const selected = accent === "uk" ? entry.uk : entry.us;
+    return normalizeAudioUrl(selected || entry.us || entry.uk || "");
+  }
+
   function playAudioWithFallback(options){
     const opts = options || {};
     const AudioCtor = opts.AudioCtor;
@@ -71,6 +79,7 @@
     extractPronunciation,
     hasPronunciationData,
     pickAudio,
+    pickBundledAudio,
     playAudioWithFallback
   };
 });
