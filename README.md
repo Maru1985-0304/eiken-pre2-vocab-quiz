@@ -18,6 +18,15 @@
 |---|---|
 | `index.html` | アプリ本体（UI・ロジック） |
 | `words.js`   | 単語データ 1100語 `[英単語, 意味, セクション番号]` |
+| `pronunciation.js` | 録音音声の選択・URL補正・再生失敗時の読み上げフォールバック |
+
+## テスト
+
+Node.js 18以降で、追加インストールなしに発音処理の自動テストを実行できます。
+
+```sh
+node --test tests/pronunciation.test.js
+```
 
 ## 使い方
 

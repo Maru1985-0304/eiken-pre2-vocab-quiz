@@ -230,6 +230,7 @@
 </div>
 
 <script src="words.js"></script>
+<script src="pronunciation.js"></script>
 <script>
 (function(){
   "use strict";
@@ -289,35 +290,48 @@
     u.lang = pref.accent==="uk" ? "en-GB" : "en-US"; u.rate=0.9;
     const v=pickVoice(u.lang); if(v) u.voice=v; synth.speak(u);
   }catch(e){} }
-  let curAudio=null;
-  function playUrl(url){ try{ if(curAudio) curAudio.pause(); if(synth) synth.cancel();
-    curAudio=new Audio(url); curAudio.play().catch(()=>{}); }catch(e){} }
+  let curAudio=null, playSeq=0;
+  function playUrl(url, word){
+    const seq=++playSeq;
+    try{ if(curAudio) curAudio.pause(); }catch(e){}
+    curAudio=null;
+    if(synth) synth.cancel();
+    const playback=PronunciationUtils.playAudioWithFallback({
+      url, word, AudioCtor:Audio, speak,
+      isCurrent:()=>seq===playSeq
+    });
+    curAudio=playback.audio;
+  }
 
   let pronCache = load(LS_PRON, {});
-  async function getPron(word){
-    if(pronCache[word]) return pronCache[word];
-    const data={ipa:"", us:"", uk:"", any:""};
-    try{
-      const res=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(word));
-      if(res.ok){
-        const arr=await res.json(); const phon=[];
-        arr.forEach(e=>{ if(e.phonetic && !data.ipa) data.ipa=e.phonetic; (e.phonetics||[]).forEach(p=>phon.push(p)); });
-        phon.forEach(p=>{
-          if(p.text && !data.ipa) data.ipa=p.text;
-          if(p.audio){ const u=p.audio.toLowerCase();
-            if(u.includes("-us.") && !data.us) data.us=p.audio;
-            if(u.includes("-uk.") && !data.uk) data.uk=p.audio;
-            if(!data.any) data.any=p.audio; }
-        });
+  const pronPending = new Map();
+  function getPron(word){
+    const cached=pronCache[word];
+    if(PronunciationUtils.hasPronunciationData(cached)) return Promise.resolve(cached);
+    if(pronPending.has(word)) return pronPending.get(word);
+    const request=(async()=>{
+      try{
+        const res=await fetch("https://api.dictionaryapi.dev/api/v2/entries/en/"+encodeURIComponent(word));
+        if(!res.ok) return {ipa:"", us:"", uk:"", any:""};
+        const data=PronunciationUtils.extractPronunciation(await res.json());
+        // 429や一時的な通信失敗で空になった結果は保存せず、次回に再試行できるようにする。
+        if(PronunciationUtils.hasPronunciationData(data)){
+          pronCache[word]=data; save(LS_PRON, pronCache);
+        }
+        return data;
+      }catch(e){
+        return {ipa:"", us:"", uk:"", any:""};
+      }finally{
+        pronPending.delete(word);
       }
-    }catch(e){}
-    pronCache[word]=data; save(LS_PRON, pronCache); return data;
+    })();
+    pronPending.set(word, request);
+    return request;
   }
-  function pickAudio(d){ if(!d) return ""; return (pref.accent==="uk" ? (d.uk||d.us) : (d.us||d.uk)) || d.any || ""; }
   async function pronounce(word){
-    const d = pronCache[word] || await getPron(word);
-    const url = pickAudio(d);
-    if(url) playUrl(url); else speak(word);
+    const d = await getPron(word);
+    const url = PronunciationUtils.pickAudio(d, pref.accent);
+    if(url) playUrl(url, word); else speak(word);
   }
   function showIpa(el, word){
     el.textContent=""; el.dataset.for=word;
