@@ -1,19 +1,13 @@
-# Bundled audio sources
+# Bundled human pronunciation sources
 
-The WAV files in this directory were generated locally with Piper. The voice
-models themselves are not included in this repository.
+Files under `human/` are human pronunciation recordings referenced by English
+Wiktionary and hosted on Wikimedia Commons. No synthesized speech is bundled.
 
-## United States English (`us/`)
+Each recording remains under its own license. The complete attribution record,
+including source page, contributor, license, local path, size, and SHA-256 hash,
+is available in:
 
-- Voice: `en_US-kathleen-low`
-- Model card: https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_US/kathleen/low/MODEL_CARD
-- Source dataset license: CC0
+- `SOURCES.json` (machine-readable)
+- `../audio-sources.html` (browser-friendly)
 
-## United Kingdom English (`uk/`)
-
-- Voice: `en_GB-cori-medium`
-- Model card: https://huggingface.co/rhasspy/piper-voices/blob/main/en/en_GB/cori/medium/MODEL_CARD
-- Source recordings: LibriVox, public domain
-
-These are synthesized pronunciation files, not recordings copied from a
-dictionary website or API.
+The words `homestay` and `nonsmoking` have no bundled recording.

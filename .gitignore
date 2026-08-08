@@ -8,3 +8,6 @@ Desktop.ini
 
 # テスト用の一時ファイル
 _*.js
+
+# Interrupted human-audio downloads
+audio/human/*.part
