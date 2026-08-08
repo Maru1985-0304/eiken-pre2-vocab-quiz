@@ -39,12 +39,28 @@
     return normalizeAudioUrl(selected || data.any || "");
   }
 
-  function pickBundledAudio(manifest, word, accent){
-    if(!manifest || !word) return "";
+  function pickBundledRecording(manifest, word, accent){
+    if(!manifest || !word) return null;
     const entry = manifest[word];
-    if(!entry) return "";
-    const selected = accent === "uk" ? entry.uk : entry.us;
-    return normalizeAudioUrl(selected || entry.us || entry.uk || "");
+    if(!entry) return null;
+    const requested = accent === "uk" ? "uk" : "us";
+    const other = requested === "uk" ? "us" : "uk";
+    const selected = entry[requested] || entry[other];
+    if(!selected) return null;
+    if(typeof selected === "string"){
+      return {url:normalizeAudioUrl(selected), recordedAccent:requested, sourceId:null};
+    }
+    const url = normalizeAudioUrl(selected.src || selected.url || "");
+    if(!url) return null;
+    return {
+      url,
+      recordedAccent:selected.recordedAccent || requested,
+      sourceId:selected.sourceId == null ? null : selected.sourceId
+    };
+  }
+
+  function pickBundledAudio(manifest, word, accent){
+    return pickBundledRecording(manifest, word, accent)?.url || "";
   }
 
   function playAudioWithFallback(options){
@@ -79,6 +95,7 @@
     extractPronunciation,
     hasPronunciationData,
     pickAudio,
+    pickBundledRecording,
     pickBundledAudio,
     playAudioWithFallback
   };

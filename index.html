@@ -71,6 +71,9 @@
   .qword.ja{font-size:1.7rem;}
   .ipa{min-height:1.2em; color:#7dd3fc; font-size:1.05rem; letter-spacing:.02em; margin-top:2px;}
   .ipa:empty{min-height:0;}
+  .pron-source{min-height:1.2em; margin-top:4px; color:var(--muted); font-size:.76rem;}
+  .pron-source:empty{min-height:0;}
+  .pron-source a{color:#8bcff2; text-decoration:none; border-bottom:1px dotted #8bcff2;}
   .spk{flex:0 0 auto; width:44px; height:44px; border-radius:50%; border:1px solid var(--line);
        background:var(--card2); color:var(--accent); font-size:1.3rem; cursor:pointer; transition:.12s;
        display:inline-flex; align-items:center; justify-content:center;}
@@ -158,9 +161,9 @@
         <button data-acc="us" class="on">🇺🇸 アメリカ英語</button>
         <button data-acc="uk">🇬🇧 イギリス英語</button>
       </div>
-      <label class="toggle"><input type="checkbox" id="autoSpeak"> 英単語を自動で読み上げる 🔊</label>
+      <label class="toggle"><input type="checkbox" id="autoSpeak"> 人間の発音録音を自動再生する 🔊</label>
       <p style="color:var(--muted); font-size:.78rem; margin:12px 0 0; line-height:1.5;">
-        ※ 🔊では<b>アプリに収録済みの音声</b>を再生するため、オフラインでも利用できます。音声ファイルを再生できない場合は端末の音声合成へ切り替わります。発音記号の初回取得だけはインターネット接続が必要です。</p>
+        ※ 🔊では<b>Wiktionary／Wikimedia Commonsの人間による録音</b>を再生します。録音地域は問題画面に表示され、存在しない語では合成音声を流しません。発音記号の初回取得だけはインターネット接続が必要です。</p>
     </div>
 
     <button class="startBtn" id="startBtn">テスト開始</button>
@@ -186,6 +189,7 @@
         <button class="spk hidden" id="qSpk" title="発音を聞く">🔊</button>
       </div>
       <div class="ipa" id="qIpa"></div>
+      <div class="pron-source" id="qPronSource"></div>
     </div>
     <div class="choices" id="choices"></div>
     <div class="feedback" id="feedback"></div>
@@ -226,7 +230,7 @@
     <button class="startBtn" id="backFromStats">設定に戻る</button>
   </div>
 
-  <div class="foot">© 英検準2級 単語テストアプリ ／ ローカルで動作・記録もこの端末に保存されます</div>
+  <div class="foot">© 英検準2級 単語テストアプリ ／ <a href="audio-sources.html" target="_blank" rel="noopener">音声出典・ライセンス</a> ／ 記録はこの端末に保存されます</div>
 </div>
 
 <script src="words.js"></script>
@@ -275,31 +279,34 @@
   // ---- 状態 ----
   const state = { dir:"en2ja", pool:[], questions:[], idx:0, correct:0, wrong:[], answered:false, mode:"通常", lastConfig:null };
 
-  // ---- 発音（同梱音声 ＋ 発音記号 ＋ 音声合成フォールバック）----
-  const synth = window.speechSynthesis;
-  let voices = [];
-  function loadVoices(){ if(synth) voices = synth.getVoices(); }
-  if(synth){ loadVoices(); synth.onvoiceschanged = loadVoices; }
-  function pickVoice(lang){
-    const want = lang==="en-GB" ? /en[-_]GB/i : /en[-_]US/i;
-    return voices.find(v=>want.test(v.lang) && /natural|online|google|premium|enhanced/i.test(v.name))
-        || voices.find(v=>want.test(v.lang))
-        || voices.find(v=>/^en/i.test(v.lang)) || null;
-  }
-  function speak(text){ if(!synth) return; try{ synth.cancel();
-    const u=new SpeechSynthesisUtterance(text);
-    u.lang = pref.accent==="uk" ? "en-GB" : "en-US"; u.rate=0.9;
-    const v=pickVoice(u.lang); if(v) u.voice=v; synth.speak(u);
-  }catch(e){} }
+  // ---- 発音（Wikimedia Commonsの人間録音 ＋ 発音記号）----
   let curAudio=null, playSeq=0;
+  function recordingFor(word){ return PronunciationUtils.pickBundledRecording(AUDIO_MANIFEST, word, pref.accent); }
+  function recordingLabel(recording){
+    if(!recording) return "人間録音なし";
+    const accentNames={us:"US",uk:"UK",au:"オーストラリア",ca:"カナダ"};
+    const accent = accentNames[recording.recordedAccent] || "地域不明";
+    const substituted = recording.recordedAccent!=="any" && recording.recordedAccent!==pref.accent ? "（選択アクセントの録音なし）" : "";
+    return `人間録音・${accent}${substituted}`;
+  }
+  function showRecordingInfo(word, recording=recordingFor(word)){
+    const el=$("qPronSource"); if(!el) return;
+    if(!recording){ el.textContent="人間録音なし"; return; }
+    const label=recordingLabel(recording);
+    el.innerHTML = recording.sourceId ? `<a href="audio-sources.html#source-${recording.sourceId}" target="_blank" rel="noopener">${escapeHtml(label)}</a>` : escapeHtml(label);
+  }
+  function stopAudio(){
+    playSeq++;
+    try{ if(curAudio) curAudio.pause(); }catch(e){}
+    curAudio=null;
+  }
   function playUrl(url, word){
     const seq=++playSeq;
     try{ if(curAudio) curAudio.pause(); }catch(e){}
     curAudio=null;
-    if(synth) synth.cancel();
     const playback=PronunciationUtils.playAudioWithFallback({
-      url, word, AudioCtor:Audio, speak,
-      isCurrent:()=>seq===playSeq
+      url, word, AudioCtor:Audio, isCurrent:()=>seq===playSeq,
+      speak:()=>{ if(seq===playSeq) $("qPronSource").textContent="録音を再生できません"; }
     });
     curAudio=playback.audio;
   }
@@ -330,8 +337,9 @@
     return request;
   }
   function pronounce(word){
-    const url = PronunciationUtils.pickBundledAudio(AUDIO_MANIFEST, word, pref.accent);
-    if(url) playUrl(url, word); else speak(word);
+    const recording=recordingFor(word);
+    showRecordingInfo(word, recording);
+    if(recording) playUrl(recording.url, word);
   }
   function showIpa(el, word){
     el.textContent=""; el.dataset.for=word;
@@ -442,14 +450,19 @@
     $("qTag").textContent = en2ja ? "次の語の意味は？" : "次の意味の英単語は？";
     const qw=$("qWord"); qw.textContent = en2ja ? w[0] : w[1]; qw.className="qword"+(en2ja?"":" ja");
 
-    const spk=$("qSpk"), qIpa=$("qIpa");
+    const spk=$("qSpk"), qIpa=$("qIpa"), qSource=$("qPronSource");
     if(en2ja){
-      spk.classList.remove("hidden"); spk.onclick=()=>pronounce(w[0]);
+      const recording=recordingFor(w[0]);
+      spk.classList.toggle("hidden", !recording);
+      spk.disabled=!recording;
+      spk.onclick=recording ? ()=>pronounce(w[0]) : null;
       showIpa(qIpa, w[0]);                       // 発音記号を表示
-      if(pref.autoSpeak) pronounce(w[0]);
+      showRecordingInfo(w[0], recording);
+      if(pref.autoSpeak && recording) pronounce(w[0]);
     } else {
       spk.classList.add("hidden");
       qIpa.textContent=""; qIpa.dataset.for="";    // 意味→英語は解答後に表示
+      qSource.textContent="";
     }
 
     const answerText = en2ja ? w[1] : w[0];
@@ -481,10 +494,14 @@
       fb.innerHTML=`<span>不正解　正解: <b>${escapeHtml(answer)}</b>　（${escapeHtml(w[0])} = ${escapeHtml(w[1])}）</span>`;
       fb.className="feedback ng"; state.wrong.push({word:w, qDir:q.qDir, chosen});
     }
+    const recording=recordingFor(w[0]);
     const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.title="発音を聞く";
-    sp.onclick=()=>pronounce(w[0]); fb.appendChild(sp);
+    if(recording){ sp.title="人間の発音を聞く"; sp.onclick=()=>pronounce(w[0]); }
+    else{ sp.title="人間録音なし"; sp.disabled=true; }
+    fb.appendChild(sp);
     showIpa($("qIpa"), w[0]);                     // 解答後に発音記号を表示（意味→英語でも）
-    if(pref.autoSpeak) pronounce(w[0]);
+    showRecordingInfo(w[0], recording);
+    if(pref.autoSpeak && recording) pronounce(w[0]);
     $("scoreText").textContent=`正解 ${state.correct}`;
     const nb=$("nextBtn"); nb.classList.remove("hidden");
     nb.textContent = (state.idx===state.questions.length-1) ? "結果を見る ▶" : "次へ ▶"; nb.focus();
@@ -516,8 +533,11 @@
     else{ $("reviewCard").classList.remove("hidden"); list.innerHTML="";
       state.wrong.forEach(x=>{ const d=document.createElement("div"); d.className="reviewItem";
         d.innerHTML=`<span class="en">${escapeHtml(x.word[0])}</span><span class="ar">＝</span><span class="ja">${escapeHtml(x.word[1])}</span>`;
+        const recording=recordingFor(x.word[0]);
         const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.style.marginLeft="auto";
-        sp.onclick=()=>pronounce(x.word[0]); d.appendChild(sp); list.appendChild(d); });
+        if(recording){ sp.title="人間の発音を聞く"; sp.onclick=()=>pronounce(x.word[0]); }
+        else{ sp.title="人間録音なし"; sp.disabled=true; }
+        d.appendChild(sp); list.appendChild(d); });
     }
     $("retryWrong").style.display = state.wrong.length? "" : "none";
     show("result");
@@ -529,7 +549,7 @@
   };
   $("retryWrong").onclick=()=>{ if(state.wrong.length) buildAndStart(state.wrong.slice()); };
   $("homeBtn").onclick=()=> show("setup");
-  $("quitBtn").onclick=()=>{ if(confirm("テストをやめて設定に戻りますか？")){ if(synth) synth.cancel(); show("setup"); } };
+  $("quitBtn").onclick=()=>{ if(confirm("テストをやめて設定に戻りますか？")){ stopAudio(); show("setup"); } };
 
   // ---- 記録画面 ----
   $("goStats").onclick=()=> show("stats");
@@ -556,8 +576,11 @@
       d.innerHTML=`<span class="en">${escapeHtml(w[0])}</span><span class="ar">＝</span>
         <span class="ja" style="color:#cbd5e1">${escapeHtml(w[1])}</span>
         <span class="pill amber" style="margin-left:auto">×${s.w}・○${s.c}</span>`;
+      const recording=recordingFor(w[0]);
       const sp=document.createElement("button"); sp.className="spk sm"; sp.textContent="🔊"; sp.style.marginLeft="8px";
-      sp.onclick=()=>pronounce(w[0]); d.appendChild(sp); wl.appendChild(d); }); }
+      if(recording){ sp.title="人間の発音を聞く"; sp.onclick=()=>pronounce(w[0]); }
+      else{ sp.title="人間録音なし"; sp.disabled=true; }
+      d.appendChild(sp); wl.appendChild(d); }); }
   }
   $("clearHist").onclick=()=>{ if(confirm("テスト履歴をすべて消去しますか？")){ history=[]; save(LS_HIST,history); renderStats(); refreshSetup(); } };
   $("clearWeak").onclick=()=>{ if(confirm("苦手単語の記録をリセットしますか？")){ wordStats={}; save(LS_STATS,wordStats); renderStats(); refreshSetup(); } };

@@ -27,22 +27,35 @@ test("US and UK recordings and IPA are extracted from Dictionary API data", ()=>
   assert.equal(PronunciationUtils.pickAudio(data, "uk"), data.uk);
 });
 
-test("bundled US and UK audio is selected without a network request", ()=>{
+test("bundled human recordings preserve the actual recorded accent and source", ()=>{
   const manifest = {
-    word:{us:"audio/us/0001.wav", uk:"audio/uk/0001.wav"}
+    word:{
+      us:{src:"audio/human/0001.ogg", recordedAccent:"us", sourceId:1},
+      uk:{src:"audio/human/0002.wav", recordedAccent:"uk", sourceId:2}
+    },
+    fallback:{
+      us:{src:"audio/human/0003.ogg", recordedAccent:"uk", sourceId:3},
+      uk:{src:"audio/human/0003.ogg", recordedAccent:"uk", sourceId:3}
+    }
   };
+  assert.deepEqual(
+    PronunciationUtils.pickBundledRecording(manifest, "word", "us"),
+    {url:"audio/human/0001.ogg", recordedAccent:"us", sourceId:1}
+  );
   assert.equal(
     PronunciationUtils.pickBundledAudio(manifest, "word", "us"),
-    "audio/us/0001.wav"
+    "audio/human/0001.ogg"
   );
   assert.equal(
     PronunciationUtils.pickBundledAudio(manifest, "word", "uk"),
-    "audio/uk/0001.wav"
+    "audio/human/0002.wav"
   );
+  assert.equal(PronunciationUtils.pickBundledRecording(manifest, "fallback", "us").recordedAccent, "uk");
   assert.equal(PronunciationUtils.pickBundledAudio(manifest, "missing", "us"), "");
+  assert.equal(PronunciationUtils.pickBundledRecording(manifest, "missing", "us"), null);
 });
 
-test("a rejected Audio.play falls back to speech synthesis once", async()=>{
+test("a rejected Audio.play calls the failure handler once", async()=>{
   class RejectingAudio{
     addEventListener(){}
     play(){ return Promise.reject(new Error("autoplay blocked")); }
@@ -59,7 +72,7 @@ test("a rejected Audio.play falls back to speech synthesis once", async()=>{
   assert.deepEqual(spoken, ["word"]);
 });
 
-test("an audio decoding or network error falls back to speech synthesis", async()=>{
+test("an audio decoding or network error calls the failure handler", async()=>{
   class BrokenAudio{
     addEventListener(type, handler){ if(type==="error") this.onError=handler; }
     play(){ return Promise.resolve(); }
